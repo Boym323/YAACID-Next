@@ -1,5 +1,3 @@
-using System.Windows.Forms;
-
 namespace YaacidNext.Windows;
 
 internal static class Program
@@ -7,7 +5,10 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        using var mutex = new Mutex(true, @"Local\YaacidNext."+System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value,out bool first);
+        if (!first) return;
         ApplicationConfiguration.Initialize();
-        Application.Run(new Form { Text = "YAACID-Next – vývojová kostra", Width = 480, Height = 240 });
+        Application.Run(new MainForm());
+        GC.KeepAlive(mutex);
     }
 }

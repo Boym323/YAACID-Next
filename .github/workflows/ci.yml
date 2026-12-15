@@ -14,3 +14,15 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet build src/YaacidNext.Windows/YaacidNext.Windows.csproj -c Release
       - run: dotnet run --project tests/YaacidNext.Smoke/YaacidNext.Smoke.csproj -c Release
+      - run: dotnet publish src/YaacidNext.Windows/YaacidNext.Windows.csproj -c Release -r win-x64 --self-contained true -o artifacts/YaacidNext
+      - shell: pwsh
+        run: |
+          Compress-Archive -Path artifacts/YaacidNext/* -DestinationPath artifacts/YaacidNext-win-x64.zip
+          (Get-FileHash artifacts/YaacidNext-win-x64.zip -Algorithm SHA256).Hash | Set-Content artifacts/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YaacidNext-win-x64-development
+          path: |
+            artifacts/YaacidNext-win-x64.zip
+            artifacts/SHA256.txt
+          retention-days: 7

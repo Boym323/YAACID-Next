@@ -1,0 +1,9 @@
+# Vývojová verze – spuštění
+
+Vyžaduje .NET 10 SDK a podporovaný Windows. Sestavení: `dotnet build src/YaacidNext.Windows -c Release`. Test: `dotnet run --project tests/YaacidNext.Smoke -c Release`.
+
+Před připojením vyplnit schválené AMI údaje a vlastní DID. TLS je výchozí; nepoužívat nezabezpečené spojení mimo důvěryhodnou síť. Bez SQL funguje upozornění na číslo. Volitelný SQL adaptér vyžaduje lokálně schválenou uloženou proceduru a sloupce; ERP adaptér používá absolutní cestu a jeden argument na řádek s tokenem {id}. Nastavení je chráněno Windows DPAPI CurrentUser. Nezapisovat skutečné hodnoty do repozitáře.
+
+Vývojová verze není schválena k produkčnímu nasazení. Kompatibilita staršího AMI, skutečného ERP, RDP a SQL musí být ověřena. Při ukončení přes křížek běží v tray, ukončení z nabídky ikony.
+
+CI vytváří nepodepsaný vývojový ZIP pro win-x64 s kontrolním součtem SHA-256. Nejde o produkční instalátor. Volba skupinových hovorů je výchozí vypnutá; prefixy zadávat pouze pokud je uživatel oprávněn sledovat dané cíle. Přihlášení do Windows lze povolit samostatnou volbou HKCU Run.
