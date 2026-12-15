@@ -138,4 +138,73 @@ public sealed class ProtocolTests
         finally { await stop.CancelAsync(); await run; try{await server;}catch(OperationCanceledException){} }
         Assert.Equal(ConnectionState.Disconnected,client.Status.State);
     }
+
+    [Fact]
+    public async Task InternalCallsAreOptIn()
+    {
+        var incoming=await Parse("Event: Newchannel\r\nUniqueid: x\r\nCallerIDNum: 200");
+        var target=await Parse("Event: Newexten\r\nUniqueid: x\r\nContext: from-internal\r\nExtension: 100\r\nPriority: 1");
+        var off=new CallRouter(new("5550100","100"));
+        off.Handle(incoming); Assert.Null(off.Handle(target));
+        var on=new CallRouter(new("5550100","100",true));
+        on.Handle(incoming); Assert.Equal("200",on.Handle(target)?.Caller);
+        Assert.Null(on.Handle(target));
+    }
+    [Fact]
+    public async Task WrongActionIdDoesNotKeepConnectionAliveWithVirtualTime()
+    {
+        using var listener=new TcpListener(IPAddress.Loopback,0);
+        listener.Start();
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var clock=new FakeTimeProvider();
+        var wrongSent=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task Server()
+        {
+            for(int i=0;i<2;i++)
+            {
+                using var peer=await listener.AcceptTcpClientAsync(stop.Token);
+                using var stream=peer.GetStream();
+                await stream.WriteAsync(Encoding.UTF8.GetBytes("Asterisk Call Manager/1.0\r\n"),stop.Token);
+                var reader=new AmiReader(stream);
+                var login=await reader.ReadAsync(stop.Token);
+                await AmiReader.WriteAsync(stream,stop.Token,("Response","Success"),("ActionID",login["ActionID"]));
+                var ping=await reader.ReadAsync(stop.Token);
+                await AmiReader.WriteAsync(stream,stop.Token,("Response","Pong"),("ActionID",i==0?"incorrect":ping["ActionID"]));
+                if(i==0)
+                {
+                    wrongSent.TrySetResult(true);
+                    try { await reader.ReadAsync(stop.Token); } catch(EndOfStreamException) {}
+                }
+                else
+                {
+                    recovered.TrySetResult(true);
+                    await Task.Delay(Timeout.Infinite,stop.Token);
+                }
+            }
+        }
+        var server=Server();
+        var client=new AmiClient(new("127.0.0.1",((IPEndPoint)listener.LocalEndpoint).Port,"test","test",false)
+        { Timeout=TimeSpan.FromSeconds(10),PingInterval=TimeSpan.FromSeconds(30),RetryMin=TimeSpan.FromSeconds(5),RetryMax=TimeSpan.FromSeconds(5) },clock);
+        var run=client.RunAsync(stop.Token);
+        try
+        {
+            await wrongSent.Task.WaitAsync(stop.Token);
+            Assert.NotEqual(ConnectionState.Connected,client.Status.State);
+            clock.Advance(TimeSpan.FromSeconds(11));
+            while(client.Status.Disconnects==0) await Task.Delay(10,stop.Token);
+            Assert.NotEqual(ConnectionState.Connected,client.Status.State);
+            // Advance until the retry delay has been registered and elapsed, but do not
+            // advance the clock during the next login/Ping handshake.
+            while(client.Status.State==ConnectionState.Reconnecting)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(10,stop.Token);
+            }
+            await recovered.Task.WaitAsync(stop.Token);
+            while(client.Status.State!=ConnectionState.Connected) await Task.Delay(10,stop.Token);
+            Assert.Equal(1,client.Status.Disconnects);
+        }
+        finally { await stop.CancelAsync(); await run; try{await server;}catch(OperationCanceledException){} }
+    }
 }

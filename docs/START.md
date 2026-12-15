@@ -11,3 +11,5 @@ CI vytváří nepodepsaný vývojový ZIP pro win-x64 s kontrolním součtem SHA
 Adaptér umožňuje volitelný druhý sloupec jména a rozhodnutí mezi kontaktem a organizací podle počtu shod. Při zapnutí musí být uvedeny také sloupce ID a názvu organizace; samostatná šablona argumentů je povinná pro otevření organizace. Nulový počet nebo neplatné ID nespouští ERP. Skutečné mapování je výhradně lokální konfigurace.
 
 Rozšířené testy: `dotnet test tests/YaacidNext.Tests -c Release`. Záložky oddělují připojení, hovory, ERP a historii. U nešifrovaného AMI je vyžadováno explicitní povolení uložené v místním šifrovaném nastavení.
+
+Pro počáteční migraci lze použít `scripts/Import-LocalSettings.ps1`: explicitně mapuje zadané hodnoty z vlastního HKCU, zapisuje jen DPAPI šifrovanou konfiguraci a nepovoluje přepsání existujícího nastavení. Neimportuje automatické spuštění ani SQL tajemství. Po importu je nutná ruční kontrola a autorizace připojení.

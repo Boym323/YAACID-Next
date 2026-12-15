@@ -20,10 +20,24 @@ jobs:
         run: |
           Compress-Archive -Path artifacts/YaacidNext/* -DestinationPath artifacts/YaacidNext-win-x64.zip
           (Get-FileHash artifacts/YaacidNext-win-x64.zip -Algorithm SHA256).Hash | Set-Content artifacts/SHA256.txt
+      - shell: pwsh
+        run: ./tests/Distribution-Smoke.ps1
+      - shell: pwsh
+        run: |
+          dotnet list src/YaacidNext.Windows/YaacidNext.Windows.csproj package --vulnerable --include-transitive --format json > artifacts/dependency-audit.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency audit command failed' }
+          $audit = Get-Content artifacts/dependency-audit.json -Raw | ConvertFrom-Json
+          foreach ($project in $audit.projects) {
+            foreach ($framework in $project.frameworks) {
+              $packages = @($framework.topLevelPackages) + @($framework.transitivePackages)
+              if ($packages | Where-Object { $_ -and $_.vulnerabilities }) { throw 'Vulnerable dependency detected' }
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: YaacidNext-win-x64-development
           path: |
             artifacts/YaacidNext-win-x64.zip
             artifacts/SHA256.txt
+            artifacts/dependency-audit.json
           retention-days: 7
