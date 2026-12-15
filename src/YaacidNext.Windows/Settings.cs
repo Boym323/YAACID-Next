@@ -22,6 +22,12 @@ internal sealed class Settings
     public string Parameter {get;set;}="@Phone";
     public string IdColumn {get;set;}="Id";
     public string NameColumn {get;set;}="Name";
+    public string ExtraNameColumn {get;set;}="";
+    public string CountColumn {get;set;}="";
+    public int OrganizationAbove {get;set;}=1;
+    public string OrganizationIdColumn {get;set;}="";
+    public string OrganizationNameColumn {get;set;}="";
+    public string OrganizationArgs {get;set;}="";
     public string Exe {get;set;}="";
     public string Args {get;set;}="{id}";
     public bool AutoOpen {get;set;}

@@ -1,3 +1,4 @@
+using System.Data;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -36,6 +37,19 @@ using(var memory=new MemoryStream(Encoding.UTF8.GetBytes("Asterisk Call Manager/
 }
 try { using var memory=new MemoryStream(); await AmiReader.WriteAsync(memory,default,("Secret","bad\r\nAction: Command")); throw new Exception("injection accepted"); }
 catch(ArgumentException) { Console.WriteLine("PASS injection rejected"); }
+// Generic configurable result mapping with synthetic records.
+var table=new DataTable();
+table.Columns.Add("Count",typeof(int)); table.Columns.Add("Id",typeof(int)); table.Columns.Add("Last",typeof(string)); table.Columns.Add("First",typeof(string)); table.Columns.Add("OrgId",typeof(int)); table.Columns.Add("Org",typeof(string));
+table.Rows.Add(1,42,"Example","Alex",7,"Sample Co");
+table.Rows.Add(2,42,"Example","Alex",7,"Sample Co");
+table.Rows.Add(0,0,"","",0,"");
+var mapping=new ResultMapping("Id","Last","First","Count",1,"OrgId","Org");
+using(var rows=table.CreateDataReader())
+{
+    Check(rows.Read() && mapping.Map(rows)==new Contact("42","Example Alex"),"person mapping");
+    Check(rows.Read() && mapping.Map(rows)==new Contact("7","Sample Co",ContactKind.Organization),"organization mapping");
+    Check(rows.Read() && mapping.Map(rows)==null,"no matches do not launch");
+}
 using var listener=new TcpListener(IPAddress.Loopback,0);
 listener.Start();
 int port=((IPEndPoint)listener.LocalEndpoint).Port;
