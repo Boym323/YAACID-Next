@@ -10,6 +10,5 @@
   <ItemGroup>
     <ProjectReference Include="../YaacidNext.Core/YaacidNext.Core.csproj" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 </Project>
