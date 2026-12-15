@@ -52,7 +52,7 @@ public sealed class CallRouter(RoutingOptions options, TimeProvider? clock = nul
             if (ext.Length==0) ext=f["Exten"];
             // Do not let a downstream leg overwrite the initial public DID.
             if (!entry.External && f.Is("Context","from-pstn") && f.Is("Priority","1")) { entry.External=true; entry.Target=ext; }
-            else if (!entry.External && options.IncludeInternal && f.Is("Context","ext-local") && f.Is("Priority","1") && ext==options.Extension)
+            else if (!entry.External && options.IncludeInternal && (f.Is("Context","ext-local")||f.Is("Context","from-internal")) && f.Is("Priority","1") && ext==options.Extension)
                 entry.Target=ext;
         }
         bool match = entry.External ? entry.Target==options.Did :
