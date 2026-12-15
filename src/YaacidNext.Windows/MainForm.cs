@@ -17,6 +17,9 @@ internal sealed class MainForm : Form
     private readonly Button connect=new(){Text="Připojit",AutoSize=true};
     private readonly Button save=new(){Text="Uložit nastavení",AutoSize=true};
     private readonly ListBox history=new(){Dock=DockStyle.Fill};
+    private readonly ListBox diagnostics=new(){Dock=DockStyle.Fill};
+    private ConnectionState? previousState;
+    private int previousFailures;
     private readonly NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="YAACID-Next",Visible=true};
     private readonly System.Windows.Forms.Timer timer=new(){Interval=500};
     private CancellationTokenSource? stop;
@@ -56,6 +59,7 @@ internal sealed class MainForm : Form
         fields["Args"].Multiline=true; fields["Args"].Height=65; Field("OrganizationArgs","Argumenty společnosti"); fields["OrganizationArgs"].Multiline=true; fields["OrganizationArgs"].Height=65;
         Row("",autoOpen);
         var callsPage=new TabPage("Historie"); callsPage.Controls.Add(history); tabs.TabPages.Add(callsPage);
+        var diagnosticsPage=new TabPage("Diagnostika"); diagnosticsPage.Controls.Add(diagnostics); tabs.TabPages.Add(diagnosticsPage);
         var footer=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill,WrapContents=true};
         footer.Controls.AddRange([connect,save,status]); shell.Controls.Add(footer,0,1);
         tls.CheckedChanged+=(_,_)=>{plaintext.Enabled=!tls.Checked; if(tls.Checked) plaintext.Checked=false;};
@@ -71,7 +75,14 @@ internal sealed class MainForm : Form
             if(client is { } c)
             {
                 var s=c.Status;
-                status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects} | {s.Message}";
+                status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects}";
+                if(previousState!=s.State || previousFailures!=s.Disconnects)
+                {
+                    AddDiagnostic($"{s.State}: {s.Message}");
+                    if(previousFailures!=s.Disconnects && s.LastFailureTime.HasValue)
+                        AddDiagnostic($"Poslední výpadek {s.LastFailureTime.Value.ToLocalTime():HH:mm:ss}: {s.LastFailureReason}");
+                    previousState=s.State; previousFailures=s.Disconnects;
+                }
                 status.ForeColor=s.State==ConnectionState.Connected?System.Drawing.Color.DarkGreen:System.Drawing.SystemColors.ControlText;
             }
         };
@@ -122,7 +133,7 @@ internal sealed class MainForm : Form
             }
             ContactLauncher? launcher=s.AutoOpen?new(s.Exe,s.Args.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries),s.OrganizationArgs.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries)):null;
             var router=new CallRouter(new(s.Did,s.Extension,s.Internal,s.Prefixes.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries),s.Group));
-            stop=new(); client=c; connect.Text="Odpojit";
+            stop=new(); client=c; previousState=null; previousFailures=0; connect.Text="Odpojit";
             var token=stop.Token;
             running=Task.Run(()=>RunAsync(c,router,lookup,launcher,token));
         }
@@ -133,7 +144,7 @@ internal sealed class MainForm : Form
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(token);
         var ct=linked.Token;
         var pipeline=new CallPipeline(router,lookup,
-            call=>Post(()=>{AddHistory($"{call.Time.ToLocalTime():HH:mm:ss}  {call.Caller}"); tray.ShowBalloonTip(5000,"Příchozí hovor",call.Caller,ToolTipIcon.Info);}),
+            call=>Post(()=>{string caller=call.Caller.Length==0?"Neznámé číslo":call.Caller; AddHistory($"{call.Time.ToLocalTime():HH:mm:ss}  {caller}"); tray.ShowBalloonTip(5000,"Příchozí hovor",caller,ToolTipIcon.Info);}),
             (call,contact)=>{
                 if(contact is null || ct.IsCancellationRequested) return;
                 Post(()=>tray.ShowBalloonTip(5000,"Kontakt",contact.Name,ToolTipIcon.Info));
@@ -150,6 +161,11 @@ internal sealed class MainForm : Form
             try { await Task.WhenAll(tasks); } catch { }
         }
     }
+    private void AddDiagnostic(string text)
+    {
+        diagnostics.Items.Insert(0,$"{DateTime.Now:HH:mm:ss}  {text}");
+        while(diagnostics.Items.Count>100) diagnostics.Items.RemoveAt(diagnostics.Items.Count-1);
+    }
     private void AddHistory(string text)
     {
         history.Items.Insert(0,text);
@@ -164,7 +180,7 @@ internal sealed class MainForm : Form
         if(running is not { } task) return;
         connect.Enabled=false; stop?.Cancel();
         try { await task; }
-        finally { running=null; stop?.Dispose(); stop=null; client=null; connect.Text="Připojit"; connect.Enabled=true; status.Text="Odpojeno"; }
+        finally { running=null; stop?.Dispose(); stop=null; client=null; connect.Text="Připojit"; connect.Enabled=true; status.Text="Odpojeno"; AddDiagnostic("Odpojeno"); }
     }
     private async void ClosingAsync(object? sender,FormClosingEventArgs e)
     {

@@ -13,6 +13,18 @@ public sealed class EmptyLookup : IContactLookup
     public Task<Contact?> FindAsync(string phone,CancellationToken ct) => Task.FromResult<Contact?>(null);
 }
 
+public sealed class InMemoryContactLookup : IContactLookup
+{
+    private readonly Dictionary<string,Contact> contacts;
+    public InMemoryContactLookup(IEnumerable<KeyValuePair<string,Contact>> contacts)
+        => this.contacts=new(contacts,StringComparer.Ordinal);
+    public Task<Contact?> FindAsync(string phone,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(contacts.GetValueOrDefault(phone));
+    }
+}
+
 public sealed record ResultMapping(string IdColumn,string NameColumn,string ExtraNameColumn="",
     string CountColumn="",int OrganizationAbove=1,string OrganizationIdColumn="",string OrganizationNameColumn="")
 {

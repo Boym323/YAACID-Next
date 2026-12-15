@@ -18,6 +18,7 @@ public sealed class CallPipeline(CallRouter router,IContactLookup lookup,
                 {
                     if(router.Handle(frame) is not { } call) continue;
                     onCall(call);
+                    if(call.Caller.Length==0) continue;
                     if(!queue.Writer.TryWrite(call)) onFailure();
                 }
             }
