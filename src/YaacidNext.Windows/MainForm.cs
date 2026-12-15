@@ -1,0 +1,167 @@
+using Microsoft.Data.SqlClient;
+using System.Threading.Channels;
+using YaacidNext.Core;
+
+namespace YaacidNext.Windows;
+
+internal sealed class MainForm : Form
+{
+    private readonly Dictionary<string,TextBox> fields=new();
+    private readonly CheckBox tls=new(){Text="TLS (ověřuje certifikát)",Checked=true,AutoSize=true};
+    private readonly CheckBox internalCalls=new(){Text="Interní hovory",AutoSize=true};
+    private readonly CheckBox autoConnect=new(){Text="Připojit po spuštění",AutoSize=true};
+    private readonly CheckBox autoOpen=new(){Text="Automaticky otevřít kontakt",AutoSize=true};
+    private readonly Label status=new(){Text="Odpojeno",AutoSize=true};
+    private readonly Button connect=new(){Text="Připojit",AutoSize=true};
+    private readonly Button save=new(){Text="Uložit nastavení",AutoSize=true};
+    private readonly ListBox history=new(){Dock=DockStyle.Fill};
+    private readonly NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Application,Text="YAACID-Next",Visible=true};
+    private readonly System.Windows.Forms.Timer timer=new(){Interval=500};
+    private CancellationTokenSource? stop;
+    private AmiClient? client;
+    private Task? running;
+    private bool exiting, closing;
+    public MainForm()
+    {
+        Text="YAACID-Next"; Width=720; Height=830; MinimumSize=new(580,450);
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,AutoScroll=true,Padding=new Padding(12)};
+        root.ColumnStyles.Add(new(SizeType.Absolute,190)); root.ColumnStyles.Add(new(SizeType.Percent,100));
+        Controls.Add(root);
+        void Row(string label,Control control)
+        {
+            int row=root.RowCount++; root.RowStyles.Add(new(SizeType.AutoSize));
+            root.Controls.Add(new Label{Text=label,AutoSize=true,Margin=new Padding(3,8,3,3)},0,row);
+            control.Dock=DockStyle.Top; root.Controls.Add(control,1,row);
+        }
+        void Field(string name,string label,bool password=false)
+        {
+            var box=new TextBox{UseSystemPasswordChar=password}; fields[name]=box; Row(label,box);
+        }
+        Field("Host","AMI server"); Field("Port","Port"); Field("User","Uživatel"); Field("Secret","Heslo",true);
+        Row("",tls); Field("Did","Volané číslo (DID)"); Field("Extension","Interní klapka"); Row("",internalCalls);
+        Field("Sql","SQL connection string",true); Field("Procedure","Uložená procedura");
+        Field("Parameter","Parametr čísla"); Field("IdColumn","Sloupec ID"); Field("NameColumn","Sloupec jména");
+        Field("Exe","ERP – cesta k EXE"); Field("Args","Argumenty (jeden na řádek)");
+        fields["Args"].Multiline=true; fields["Args"].Height=65;
+        Row("",autoConnect); Row("",autoOpen); Row("Stav",status);
+        var buttons=new FlowLayoutPanel{AutoSize=true}; buttons.Controls.AddRange([connect,save]); Row("",buttons);
+        var historyRow=root.RowCount++; root.RowStyles.Add(new(SizeType.Absolute,180)); root.Controls.Add(history,0,historyRow); root.SetColumnSpan(history,2);
+        var menu=new ContextMenuStrip();
+        menu.Items.Add("Otevřít",null,(_,_)=>{Show(); WindowState=FormWindowState.Normal; Activate();});
+        menu.Items.Add("Ukončit",null,(_,_)=>{exiting=true; Close();});
+        tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>{Show(); WindowState=FormWindowState.Normal; Activate();};
+        Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized) Hide();};
+        connect.Click+=async (_,_)=>{if(running!=null) await StopAsync(); else Start();};
+        save.Click+=(_,_)=>{try{ReadSettings().Save(); status.Text="Nastavení uloženo";}catch{MessageBox.Show("Nastavení se nepodařilo uložit.");}};
+        timer.Tick+=(_,_)=>{if(client is { } c){var s=c.Status; status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects}";}};
+        timer.Start();
+        try { Apply(Settings.Load()); } catch { Apply(new()); MessageBox.Show("Nastavení nelze načíst. Zkontrolujte uživatelský profil."); }
+        Shown+=(_,_)=>{if(autoConnect.Checked) Start();};
+        FormClosing+=ClosingAsync;
+    }
+    private void Apply(Settings s)
+    {
+        fields["Host"].Text=s.Host; fields["Port"].Text=s.Port.ToString(); fields["User"].Text=s.User; fields["Secret"].Text=s.Secret;
+        tls.Checked=s.Tls; fields["Did"].Text=s.Did; fields["Extension"].Text=s.Extension; internalCalls.Checked=s.Internal;
+        fields["Sql"].Text=s.Sql; fields["Procedure"].Text=s.Procedure; fields["Parameter"].Text=s.Parameter; fields["IdColumn"].Text=s.IdColumn;
+        fields["NameColumn"].Text=s.NameColumn; fields["Exe"].Text=s.Exe; fields["Args"].Text=s.Args;
+        autoConnect.Checked=s.AutoConnect; autoOpen.Checked=s.AutoOpen;
+    }
+    private Settings ReadSettings()=>new()
+    {
+        Host=fields["Host"].Text.Trim(),Port=int.Parse(fields["Port"].Text),User=fields["User"].Text,Secret=fields["Secret"].Text,
+        Tls=tls.Checked,Did=fields["Did"].Text.Trim(),Extension=fields["Extension"].Text.Trim(),Internal=internalCalls.Checked,
+        Sql=fields["Sql"].Text,Procedure=fields["Procedure"].Text,Parameter=fields["Parameter"].Text,IdColumn=fields["IdColumn"].Text,
+        NameColumn=fields["NameColumn"].Text,Exe=fields["Exe"].Text,Args=fields["Args"].Text,
+        AutoConnect=autoConnect.Checked,AutoOpen=autoOpen.Checked
+    };
+    private void Start()
+    {
+        if(running!=null || closing) return;
+        try
+        {
+            var s=ReadSettings();
+            if(s.Did.Length==0 || !s.Did.All(char.IsAsciiDigit)) throw new ArgumentException();
+            if(!s.Tls && MessageBox.Show("AMI bez TLS přenáší heslo nešifrovaně. Použít pouze schválenou důvěryhodnou síť. Pokračovat?","Bezpečnost",MessageBoxButtons.YesNo)!=DialogResult.Yes) return;
+            var c=new AmiClient(new(s.Host,s.Port,s.User,s.Secret,s.Tls));
+            IContactLookup lookup=new EmptyLookup();
+            if(s.Sql.Length>0)
+            {
+                var builder=new SqlConnectionStringBuilder(s.Sql){ConnectTimeout=5,PersistSecurityInfo=false};
+                if(builder.TrustServerCertificate || builder.Encrypt==SqlConnectionEncryptOption.Optional)
+                    throw new ArgumentException("SQL TLS must be validated.");
+                if(string.IsNullOrWhiteSpace(s.Procedure)||string.IsNullOrWhiteSpace(s.Parameter)||string.IsNullOrWhiteSpace(s.IdColumn)||string.IsNullOrWhiteSpace(s.NameColumn)) throw new ArgumentException();
+                lookup=new SqlLookup(()=>new SqlConnection(builder.ConnectionString),s.Procedure,s.Parameter,s.IdColumn,s.NameColumn);
+            }
+            ContactLauncher? launcher=s.AutoOpen?new(s.Exe,s.Args.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries)):null;
+            var router=new CallRouter(new(s.Did,s.Extension,s.Internal));
+            stop=new(); client=c; connect.Text="Odpojit";
+            var token=stop.Token;
+            running=Task.Run(()=>RunAsync(c,router,lookup,launcher,token));
+        }
+        catch { MessageBox.Show("Neplatné nastavení. Zkontrolujte DID, AMI a zabezpečení SQL."); }
+    }
+    private async Task RunAsync(AmiClient c,CallRouter router,IContactLookup lookup,ContactLauncher? launcher,CancellationToken token)
+    {
+        using var linked=CancellationTokenSource.CreateLinkedTokenSource(token);
+        var ct=linked.Token;
+        var queue=Channel.CreateBounded<IncomingCall>(new BoundedChannelOptions(128){SingleReader=true,SingleWriter=true,FullMode=BoundedChannelFullMode.Wait});
+        async Task Route()
+        {
+            try
+            {
+                await foreach(var frame in c.Events.ReadAllAsync(ct))
+                {
+                    if(router.Handle(frame) is not { } call) continue;
+                    Post(()=>{history.Items.Insert(0,$"{call.Time.ToLocalTime():HH:mm:ss}  {call.Caller}"); if(history.Items.Count>100) history.Items.RemoveAt(100); tray.ShowBalloonTip(5000,"Příchozí hovor",call.Caller,ToolTipIcon.Info);});
+                    if(!queue.Writer.TryWrite(call)) Post(()=>history.Items.Insert(0,"Fronta kontaktů je plná; vyhledání přeskočeno."));
+                }
+            }
+            finally { queue.Writer.TryComplete(); }
+        }
+        async Task Lookup()
+        {
+            await foreach(var call in queue.Reader.ReadAllAsync(ct))
+            {
+                try
+                {
+                    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                    var contact=await lookup.FindAsync(call.Caller,timeout.Token);
+                    if(contact!=null && !ct.IsCancellationRequested)
+                    {
+                        Post(()=>tray.ShowBalloonTip(5000,"Kontakt",contact.Name,ToolTipIcon.Info));
+                        launcher?.Open(contact);
+                    }
+                }
+                catch when(!ct.IsCancellationRequested) { Post(()=>history.Items.Insert(0,"Vyhledání nebo otevření kontaktu selhalo.")); }
+            }
+        }
+        Task[] tasks=[c.RunAsync(ct),Route(),Lookup()];
+        try { await await Task.WhenAny(tasks); }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+        catch { Post(()=>status.Text="Aplikační chyba"); }
+        finally
+        {
+            linked.Cancel();
+            try { await Task.WhenAll(tasks); } catch { }
+        }
+    }
+    private void Post(Action action)
+    {
+        try { if(!IsDisposed && IsHandleCreated) BeginInvoke(action); } catch(InvalidOperationException) {}
+    }
+    private async Task StopAsync()
+    {
+        if(running is not { } task) return;
+        connect.Enabled=false; stop?.Cancel();
+        try { await task; }
+        finally { running=null; stop?.Dispose(); stop=null; client=null; connect.Text="Připojit"; connect.Enabled=true; status.Text="Odpojeno"; }
+    }
+    private async void ClosingAsync(object? sender,FormClosingEventArgs e)
+    {
+        if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true; Hide(); return;}
+        if(closing) return;
+        e.Cancel=true; closing=true; await StopAsync(); timer.Stop(); timer.Dispose(); tray.Dispose(); Close();
+    }
+}
