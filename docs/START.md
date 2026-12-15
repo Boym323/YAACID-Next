@@ -7,3 +7,5 @@ Před připojením vyplnit schválené AMI údaje a vlastní DID. TLS je výchoz
 Vývojová verze není schválena k produkčnímu nasazení. Kompatibilita staršího AMI, skutečného ERP, RDP a SQL musí být ověřena. Při ukončení přes křížek běží v tray, ukončení z nabídky ikony.
 
 CI vytváří nepodepsaný vývojový ZIP pro win-x64 s kontrolním součtem SHA-256. Nejde o produkční instalátor. Volba skupinových hovorů je výchozí vypnutá; prefixy zadávat pouze pokud je uživatel oprávněn sledovat dané cíle. Přihlášení do Windows lze povolit samostatnou volbou HKCU Run.
+
+Adaptér umožňuje volitelný druhý sloupec jména a rozhodnutí mezi kontaktem a organizací podle počtu shod. Při zapnutí musí být uvedeny také sloupce ID a názvu organizace; samostatná šablona argumentů je povinná pro otevření organizace. Nulový počet nebo neplatné ID nespouští ERP. Skutečné mapování je výhradně lokální konfigurace.

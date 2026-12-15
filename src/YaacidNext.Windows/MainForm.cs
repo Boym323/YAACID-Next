@@ -42,9 +42,9 @@ internal sealed class MainForm : Form
         Field("Host","AMI server"); Field("Port","Port"); Field("User","Uživatel"); Field("Secret","Heslo",true);
         Row("",tls); Field("Did","Volané číslo (DID)"); Field("Extension","Interní klapka"); Row("",internalCalls); Row("",groupCalls); Field("Prefixes","Prefixy (jeden na řádek)"); fields["Prefixes"].Multiline=true; fields["Prefixes"].Height=50;
         Field("Sql","SQL connection string",true); Field("Procedure","Uložená procedura");
-        Field("Parameter","Parametr čísla"); Field("IdColumn","Sloupec ID"); Field("NameColumn","Sloupec jména");
+        Field("Parameter","Parametr čísla"); Field("IdColumn","Sloupec ID"); Field("NameColumn","Sloupec jména"); Field("ExtraNameColumn","Další sloupec jména"); Field("CountColumn","Sloupec počtu shod"); Field("OrganizationAbove","Limit shod pro společnost"); Field("OrganizationIdColumn","Sloupec ID společnosti"); Field("OrganizationNameColumn","Sloupec názvu společnosti");
         Field("Exe","ERP – cesta k EXE"); Field("Args","Argumenty (jeden na řádek)");
-        fields["Args"].Multiline=true; fields["Args"].Height=65;
+        fields["Args"].Multiline=true; fields["Args"].Height=65; Field("OrganizationArgs","Argumenty společnosti"); fields["OrganizationArgs"].Multiline=true; fields["OrganizationArgs"].Height=65;
         Row("",autoConnect); Row("",autoStart); Row("",autoOpen); Row("Stav",status);
         var buttons=new FlowLayoutPanel{AutoSize=true}; buttons.Controls.AddRange([connect,save]); Row("",buttons);
         var historyRow=root.RowCount++; root.RowStyles.Add(new(SizeType.Absolute,180)); root.Controls.Add(history,0,historyRow); root.SetColumnSpan(history,2);
@@ -55,7 +55,15 @@ internal sealed class MainForm : Form
         Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized) Hide();};
         connect.Click+=async (_,_)=>{if(running!=null) await StopAsync(); else Start();};
         save.Click+=(_,_)=>{try{var s=ReadSettings(); s.Save(); SetStartup(s.AutoStart); status.Text="Nastavení uloženo";}catch{MessageBox.Show("Nastavení se nepodařilo uložit.");}};
-        timer.Tick+=(_,_)=>{if(client is { } c){var s=c.Status; status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects}";}};
+        timer.Tick+=async (_,_)=>{
+            if(running is { IsCompleted:true } && connect.Enabled) { await StopAsync(); return; }
+            if(client is { } c)
+            {
+                var s=c.Status;
+                status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects}";
+                status.ForeColor=s.State==ConnectionState.Connected?System.Drawing.Color.DarkGreen:System.Drawing.SystemColors.ControlText;
+            }
+        };
         timer.Start();
         try { Apply(Settings.Load()); } catch { Apply(new()); MessageBox.Show("Nastavení nelze načíst. Zkontrolujte uživatelský profil."); }
         Shown+=(_,_)=>{if(autoConnect.Checked) Start();};
@@ -66,7 +74,7 @@ internal sealed class MainForm : Form
         fields["Host"].Text=s.Host; fields["Port"].Text=s.Port.ToString(); fields["User"].Text=s.User; fields["Secret"].Text=s.Secret;
         tls.Checked=s.Tls; fields["Did"].Text=s.Did; fields["Extension"].Text=s.Extension; internalCalls.Checked=s.Internal;
         fields["Sql"].Text=s.Sql; fields["Procedure"].Text=s.Procedure; fields["Parameter"].Text=s.Parameter; fields["IdColumn"].Text=s.IdColumn;
-        fields["NameColumn"].Text=s.NameColumn; fields["Exe"].Text=s.Exe; fields["Args"].Text=s.Args;
+        fields["NameColumn"].Text=s.NameColumn; fields["ExtraNameColumn"].Text=s.ExtraNameColumn; fields["CountColumn"].Text=s.CountColumn; fields["OrganizationAbove"].Text=s.OrganizationAbove.ToString(); fields["OrganizationIdColumn"].Text=s.OrganizationIdColumn; fields["OrganizationNameColumn"].Text=s.OrganizationNameColumn; fields["OrganizationArgs"].Text=s.OrganizationArgs; fields["Exe"].Text=s.Exe; fields["Args"].Text=s.Args;
         autoConnect.Checked=s.AutoConnect; autoStart.Checked=s.AutoStart; groupCalls.Checked=s.Group; fields["Prefixes"].Text=s.Prefixes; autoOpen.Checked=s.AutoOpen;
     }
     private Settings ReadSettings()=>new()
@@ -74,7 +82,7 @@ internal sealed class MainForm : Form
         Host=fields["Host"].Text.Trim(),Port=int.Parse(fields["Port"].Text),User=fields["User"].Text,Secret=fields["Secret"].Text,
         Tls=tls.Checked,Did=fields["Did"].Text.Trim(),Extension=fields["Extension"].Text.Trim(),Internal=internalCalls.Checked,
         Sql=fields["Sql"].Text,Procedure=fields["Procedure"].Text,Parameter=fields["Parameter"].Text,IdColumn=fields["IdColumn"].Text,
-        NameColumn=fields["NameColumn"].Text,Exe=fields["Exe"].Text,Args=fields["Args"].Text,
+        NameColumn=fields["NameColumn"].Text,ExtraNameColumn=fields["ExtraNameColumn"].Text,CountColumn=fields["CountColumn"].Text,OrganizationAbove=int.Parse(fields["OrganizationAbove"].Text),OrganizationIdColumn=fields["OrganizationIdColumn"].Text,OrganizationNameColumn=fields["OrganizationNameColumn"].Text,OrganizationArgs=fields["OrganizationArgs"].Text,Exe=fields["Exe"].Text,Args=fields["Args"].Text,
         AutoConnect=autoConnect.Checked,AutoStart=autoStart.Checked,Group=groupCalls.Checked,Prefixes=fields["Prefixes"].Text,AutoOpen=autoOpen.Checked
     };
     private static void SetStartup(bool enabled)
@@ -99,9 +107,9 @@ internal sealed class MainForm : Form
                 if(builder.TrustServerCertificate || builder.Encrypt==SqlConnectionEncryptOption.Optional)
                     throw new ArgumentException("SQL TLS must be validated.");
                 if(string.IsNullOrWhiteSpace(s.Procedure)||string.IsNullOrWhiteSpace(s.Parameter)||string.IsNullOrWhiteSpace(s.IdColumn)||string.IsNullOrWhiteSpace(s.NameColumn)) throw new ArgumentException();
-                lookup=new SqlLookup(()=>new SqlConnection(builder.ConnectionString),s.Procedure,s.Parameter,s.IdColumn,s.NameColumn);
+                lookup=new SqlLookup(()=>new SqlConnection(builder.ConnectionString),s.Procedure,s.Parameter,new ResultMapping(s.IdColumn,s.NameColumn,s.ExtraNameColumn,s.CountColumn,s.OrganizationAbove,s.OrganizationIdColumn,s.OrganizationNameColumn));
             }
-            ContactLauncher? launcher=s.AutoOpen?new(s.Exe,s.Args.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries)):null;
+            ContactLauncher? launcher=s.AutoOpen?new(s.Exe,s.Args.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries),s.OrganizationArgs.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries)):null;
             var router=new CallRouter(new(s.Did,s.Extension,s.Internal,s.Prefixes.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries),s.Group));
             stop=new(); client=c; connect.Text="Odpojit";
             var token=stop.Token;
@@ -121,8 +129,8 @@ internal sealed class MainForm : Form
                 await foreach(var frame in c.Events.ReadAllAsync(ct))
                 {
                     if(router.Handle(frame) is not { } call) continue;
-                    Post(()=>{history.Items.Insert(0,$"{call.Time.ToLocalTime():HH:mm:ss}  {call.Caller}"); if(history.Items.Count>100) history.Items.RemoveAt(100); tray.ShowBalloonTip(5000,"Příchozí hovor",call.Caller,ToolTipIcon.Info);});
-                    if(!queue.Writer.TryWrite(call)) Post(()=>history.Items.Insert(0,"Fronta kontaktů je plná; vyhledání přeskočeno."));
+                    Post(()=>{AddHistory($"{call.Time.ToLocalTime():HH:mm:ss}  {call.Caller}"); tray.ShowBalloonTip(5000,"Příchozí hovor",call.Caller,ToolTipIcon.Info);});
+                    if(!queue.Writer.TryWrite(call)) Post(()=>AddHistory("Fronta kontaktů je plná; vyhledání přeskočeno."));
                 }
             }
             finally { queue.Writer.TryComplete(); }
@@ -142,7 +150,7 @@ internal sealed class MainForm : Form
                         launcher?.Open(contact);
                     }
                 }
-                catch when(!ct.IsCancellationRequested) { Post(()=>history.Items.Insert(0,"Vyhledání nebo otevření kontaktu selhalo.")); }
+                catch when(!ct.IsCancellationRequested) { Post(()=>AddHistory("Vyhledání nebo otevření kontaktu selhalo.")); }
             }
         }
         Task[] tasks=[c.RunAsync(ct),Route(),Lookup()];
@@ -154,6 +162,11 @@ internal sealed class MainForm : Form
             linked.Cancel();
             try { await Task.WhenAll(tasks); } catch { }
         }
+    }
+    private void AddHistory(string text)
+    {
+        history.Items.Insert(0,text);
+        while(history.Items.Count>100) history.Items.RemoveAt(history.Items.Count-1);
     }
     private void Post(Action action)
     {
