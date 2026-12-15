@@ -14,6 +14,7 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet build src/YaacidNext.Windows/YaacidNext.Windows.csproj -c Release
       - run: dotnet run --project tests/YaacidNext.Smoke/YaacidNext.Smoke.csproj -c Release
+      - run: dotnet test tests/YaacidNext.Tests/YaacidNext.Tests.csproj -c Release --logger trx
       - run: dotnet publish src/YaacidNext.Windows/YaacidNext.Windows.csproj -c Release -r win-x64 --self-contained true -o artifacts/YaacidNext
       - shell: pwsh
         run: |

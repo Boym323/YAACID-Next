@@ -10,6 +10,7 @@ internal sealed class Settings
     public string User {get;set;}="";
     public string Secret {get;set;}="";
     public bool Tls {get;set;}=true;
+    public bool PlaintextApproved {get;set;}
     public string Did {get;set;}="";
     public string Extension {get;set;}="";
     public bool Internal {get;set;}
