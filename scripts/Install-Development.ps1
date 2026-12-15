@@ -17,7 +17,7 @@ if($PSCmdlet.ShouldProcess($target,'Extract verified development build')){
     try{
         Expand-Archive -LiteralPath $source -DestinationPath $temp
         if(-not (Test-Path -LiteralPath (Join-Path $temp 'YaacidNext.Windows.exe') -PathType Leaf)){throw 'Missing executable.'}
-        Move-Item -LiteralPath $temp -Destination $target
+        [IO.Directory]::Move($temp,$target)
     }finally{
         if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Recurse -Force}
     }

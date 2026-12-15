@@ -13,3 +13,5 @@ Adaptér umožňuje volitelný druhý sloupec jména a rozhodnutí mezi kontakte
 Rozšířené testy: `dotnet test tests/YaacidNext.Tests -c Release`. Záložky oddělují připojení, hovory, ERP a historii. U nešifrovaného AMI je vyžadováno explicitní povolení uložené v místním šifrovaném nastavení.
 
 Pro počáteční migraci lze použít `scripts/Import-LocalSettings.ps1`: explicitně mapuje zadané hodnoty z vlastního HKCU, zapisuje jen DPAPI šifrovanou konfiguraci a nepovoluje přepsání existujícího nastavení. Neimportuje automatické spuštění ani SQL tajemství. Po importu je nutná ruční kontrola a autorizace připojení.
+
+Záložka Diagnostika uchovává posledních 100 stavových změn v paměti. Při obnově spojení je zachována informace o posledním výpadku. Hovor se skrytým číslem se zobrazí jako neznámý; SQL vyhledání se neprovádí. Historie ani diagnostika se neukládají na disk.

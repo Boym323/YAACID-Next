@@ -22,7 +22,8 @@ public sealed record AmiOptions(string Host, int Port, string User, string Secre
             throw new ArgumentException("Invalid AMI configuration.");
     }
 }
-public sealed record AmiStatus(ConnectionState State, DateTimeOffset? LastPong, int Disconnects, string Message);
+public sealed record AmiStatus(ConnectionState State, DateTimeOffset? LastPong, int Disconnects, string Message,
+    DateTimeOffset? ConnectedSince=null, DateTimeOffset? LastFailureTime=null, string? LastFailureReason=null);
 
 public sealed class AmiClient
 {
@@ -41,7 +42,9 @@ public sealed class AmiClient
     private void Set(ConnectionState state, string message, DateTimeOffset? pong = null, bool failure = false)
     {
         var old = Status;
-        Volatile.Write(ref status, new AmiStatus(state,pong ?? old.LastPong,old.Disconnects+(failure?1:0),message));
+        var since=state==ConnectionState.Connected?(old.State==ConnectionState.Connected?old.ConnectedSince:pong):null;
+        Volatile.Write(ref status,new AmiStatus(state,pong??old.LastPong,old.Disconnects+(failure?1:0),message,
+            since,failure?clock.GetUtcNow():old.LastFailureTime,failure?message:old.LastFailureReason));
     }
     public async Task RunAsync(CancellationToken stop)
     {

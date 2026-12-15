@@ -40,7 +40,7 @@ public sealed class CallRouter(RoutingOptions options, TimeProvider? clock = nul
                 aliases.TryAdd(destId,id);
         }
         entry.Updated=now;
-        if (f.Is("Event","Newchannel") || f.Is("Event","Newstate") || f.Is("Event","Newcallerid") || dial)
+        if (source==id && (f.Is("Event","Newchannel") || f.Is("Event","Newstate") || f.Is("Event","Newcallerid") || dial))
         {
             string caller=f["CallerIDNum"];
             if (caller.Length==0) caller=f["CallerID"];
@@ -63,7 +63,11 @@ public sealed class CallRouter(RoutingOptions options, TimeProvider? clock = nul
             if (options.DestinationPrefixes?.Any(p=>p.Length>0 && dest.StartsWith(p,StringComparison.OrdinalIgnoreCase))==true)
             { match=true; if(entry.Target.Length==0) entry.Target=options.Extension; }
         }
-        if (!match || entry.Sent || entry.Caller.Length==0) return null;
+        if (!match || entry.Sent) return null;
+        // A missing caller ID must not suppress the call entirely; wait for dialing
+        // or a ringing/hangup event so late caller identification can still arrive.
+        if(entry.Caller.Length==0 && !(dial || f.Is("Event","Hangup") ||
+            (f.Is("Event","Newstate") && (f.Is("State","Ringing") || f.Is("ChannelStateDesc","Ringing"))))) return null;
         entry.Sent=true;
         return new IncomingCall(id,entry.Caller,entry.Target,now);
     }

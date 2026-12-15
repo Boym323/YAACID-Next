@@ -204,7 +204,33 @@ public sealed class ProtocolTests
             await recovered.Task.WaitAsync(stop.Token);
             while(client.Status.State!=ConnectionState.Connected) await Task.Delay(10,stop.Token);
             Assert.Equal(1,client.Status.Disconnects);
+            Assert.NotNull(client.Status.LastFailureTime);
+            Assert.Equal("Response timeout",client.Status.LastFailureReason);
         }
         finally { await stop.CancelAsync(); await run; try{await server;}catch(OperationCanceledException){} }
+    }
+
+    [Fact]
+    public async Task AnonymousCallNotMistakenForDownstreamExtension()
+    {
+        var router=new CallRouter(new("5550100","100"));
+        router.Handle(await Parse("Event: Newchannel\r\nUniqueid: a\r\nCallerIDNum: <unknown>"));
+        Assert.Null(router.Handle(await Parse("Event: Newexten\r\nUniqueid: a\r\nContext: from-pstn\r\nExtension: 5550100\r\nPriority: 1")));
+        var call=router.Handle(await Parse("Event: Dial\r\nSrcUniqueID: a\r\nDestUniqueID: b\r\nDestination: SIP/100-1\r\nCallerID: <unknown>"));
+        Assert.NotNull(call); Assert.Empty(call.Caller);
+        Assert.Null(router.Handle(await Parse("Event: Newcallerid\r\nUniqueid: b\r\nCallerID: 100")));
+    }
+    [Fact]
+    public async Task MemoryLookupAndSafeLaunchArguments()
+    {
+        var person=new Contact("42","Example");
+        var lookup=new InMemoryContactLookup(new Dictionary<string,Contact>{{"5550200",person}});
+        Assert.Equal(person,await lookup.FindAsync("5550200",default));
+        Assert.Null(await lookup.FindAsync("5550201",default));
+        var launcher=new ContactLauncher(Environment.ProcessPath!,["--id","{id}"]);
+        var start=launcher.Prepare(person);
+        Assert.False(start.UseShellExecute);
+        Assert.Equal(new[]{"--id","42"},start.ArgumentList);
+        Assert.Throws<InvalidOperationException>(()=>launcher.Prepare(new Contact("42;bad","Example")));
     }
 }
