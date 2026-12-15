@@ -1,4 +1,5 @@
 using System.Data;
+using ConnectionState = YaacidNext.Core.ConnectionState;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
