@@ -11,6 +11,7 @@ public sealed record AmiOptions(string Host, int Port, string User, string Secre
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(10);
     public TimeSpan RetryMin { get; init; } = TimeSpan.FromSeconds(5);
     public TimeSpan RetryMax { get; init; } = TimeSpan.FromSeconds(60);
+    public override string ToString() => "AMI options (redacted)";
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(Host) || Port is < 1 or > 65535 ||
@@ -59,7 +60,7 @@ public sealed class AmiClient
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
                 catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or OperationCanceledException or TimeoutException)
                 {
-                    Set(ConnectionState.Reconnecting,"Connection interrupted",failure:true);
+                    Set(ConnectionState.Reconnecting,ex is AuthenticationException ? "Authentication or TLS failed" : ex is OperationCanceledException or TimeoutException ? "Response timeout" : "Connection interrupted",failure:true);
                 }
                 if (healthy) delay = options.RetryMin.TotalMilliseconds;
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Min(options.RetryMax.TotalMilliseconds,delay*(1+Random.Shared.NextDouble()*0.1))),clock,stop).ConfigureAwait(false);
@@ -73,8 +74,8 @@ public sealed class AmiClient
     {
         using var tcp = new TcpClient();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        using var setup = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-        setup.CancelAfter(options.Timeout);
+        using var setupTimeout = new CancellationTokenSource(options.Timeout,clock);
+        using var setup = CancellationTokenSource.CreateLinkedTokenSource(session.Token,setupTimeout.Token);
         await tcp.ConnectAsync(options.Host,options.Port,setup.Token).ConfigureAwait(false);
         tcp.Client.SetSocketOption(SocketOptionLevel.Socket,SocketOptionName.KeepAlive,true);
         using Stream stream = options.Tls ? new SslStream(tcp.GetStream(),false) : tcp.GetStream();
@@ -84,7 +85,7 @@ public sealed class AmiClient
         await reader.ReadBannerAsync(setup.Token).ConfigureAwait(false);
         Set(ConnectionState.Authenticating,"Authenticating");
         string login = Guid.NewGuid().ToString("N");
-        await AmiReader.WriteAsync(stream,setup.Token,("Action","Login"),("Username",options.User),("Secret",options.Secret),("Events","on"),("ActionID",login)).ConfigureAwait(false);
+        await AmiReader.WriteAsync(stream,setup.Token,("Action","Login"),("Username",options.User),("Secret",options.Secret),("Events","call"),("ActionID",login)).ConfigureAwait(false);
         while (true)
         {
             var f = await reader.ReadAsync(setup.Token).ConfigureAwait(false);
@@ -117,8 +118,8 @@ public sealed class AmiClient
                 string id = Guid.NewGuid().ToString("N");
                 var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 lock (pendingLock) { pendingId=id; pending=reply; }
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-                deadline.CancelAfter(options.Timeout);
+                using var timeout = new CancellationTokenSource(options.Timeout,clock);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(session.Token,timeout.Token);
                 await AmiReader.WriteAsync(stream,deadline.Token,("Action","Ping"),("ActionID",id)).ConfigureAwait(false);
                 await reply.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
                 lock (pendingLock) { pending=null; pendingId=null; }
