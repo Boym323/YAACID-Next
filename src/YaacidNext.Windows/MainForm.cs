@@ -10,6 +10,8 @@ internal sealed class MainForm : Form
     private readonly CheckBox tls=new(){Text="TLS (ověřuje certifikát)",Checked=true,AutoSize=true};
     private readonly CheckBox internalCalls=new(){Text="Interní hovory",AutoSize=true};
     private readonly CheckBox autoConnect=new(){Text="Připojit po spuštění",AutoSize=true};
+    private readonly CheckBox autoStart=new(){Text="Spustit při přihlášení do Windows",AutoSize=true};
+    private readonly CheckBox groupCalls=new(){Text="Také skupinové hovory podle cílových prefixů",AutoSize=true};
     private readonly CheckBox autoOpen=new(){Text="Automaticky otevřít kontakt",AutoSize=true};
     private readonly Label status=new(){Text="Odpojeno",AutoSize=true};
     private readonly Button connect=new(){Text="Připojit",AutoSize=true};
@@ -38,12 +40,12 @@ internal sealed class MainForm : Form
             var box=new TextBox{UseSystemPasswordChar=password}; fields[name]=box; Row(label,box);
         }
         Field("Host","AMI server"); Field("Port","Port"); Field("User","Uživatel"); Field("Secret","Heslo",true);
-        Row("",tls); Field("Did","Volané číslo (DID)"); Field("Extension","Interní klapka"); Row("",internalCalls);
+        Row("",tls); Field("Did","Volané číslo (DID)"); Field("Extension","Interní klapka"); Row("",internalCalls); Row("",groupCalls); Field("Prefixes","Prefixy (jeden na řádek)"); fields["Prefixes"].Multiline=true; fields["Prefixes"].Height=50;
         Field("Sql","SQL connection string",true); Field("Procedure","Uložená procedura");
         Field("Parameter","Parametr čísla"); Field("IdColumn","Sloupec ID"); Field("NameColumn","Sloupec jména");
         Field("Exe","ERP – cesta k EXE"); Field("Args","Argumenty (jeden na řádek)");
         fields["Args"].Multiline=true; fields["Args"].Height=65;
-        Row("",autoConnect); Row("",autoOpen); Row("Stav",status);
+        Row("",autoConnect); Row("",autoStart); Row("",autoOpen); Row("Stav",status);
         var buttons=new FlowLayoutPanel{AutoSize=true}; buttons.Controls.AddRange([connect,save]); Row("",buttons);
         var historyRow=root.RowCount++; root.RowStyles.Add(new(SizeType.Absolute,180)); root.Controls.Add(history,0,historyRow); root.SetColumnSpan(history,2);
         var menu=new ContextMenuStrip();
@@ -52,7 +54,7 @@ internal sealed class MainForm : Form
         tray.ContextMenuStrip=menu; tray.DoubleClick+=(_,_)=>{Show(); WindowState=FormWindowState.Normal; Activate();};
         Resize+=(_,_)=>{if(WindowState==FormWindowState.Minimized) Hide();};
         connect.Click+=async (_,_)=>{if(running!=null) await StopAsync(); else Start();};
-        save.Click+=(_,_)=>{try{ReadSettings().Save(); status.Text="Nastavení uloženo";}catch{MessageBox.Show("Nastavení se nepodařilo uložit.");}};
+        save.Click+=(_,_)=>{try{var s=ReadSettings(); s.Save(); SetStartup(s.AutoStart); status.Text="Nastavení uloženo";}catch{MessageBox.Show("Nastavení se nepodařilo uložit.");}};
         timer.Tick+=(_,_)=>{if(client is { } c){var s=c.Status; status.Text=$"{s.State} | Pong: {s.LastPong?.ToLocalTime():HH:mm:ss} | Výpadky: {s.Disconnects}";}};
         timer.Start();
         try { Apply(Settings.Load()); } catch { Apply(new()); MessageBox.Show("Nastavení nelze načíst. Zkontrolujte uživatelský profil."); }
@@ -65,7 +67,7 @@ internal sealed class MainForm : Form
         tls.Checked=s.Tls; fields["Did"].Text=s.Did; fields["Extension"].Text=s.Extension; internalCalls.Checked=s.Internal;
         fields["Sql"].Text=s.Sql; fields["Procedure"].Text=s.Procedure; fields["Parameter"].Text=s.Parameter; fields["IdColumn"].Text=s.IdColumn;
         fields["NameColumn"].Text=s.NameColumn; fields["Exe"].Text=s.Exe; fields["Args"].Text=s.Args;
-        autoConnect.Checked=s.AutoConnect; autoOpen.Checked=s.AutoOpen;
+        autoConnect.Checked=s.AutoConnect; autoStart.Checked=s.AutoStart; groupCalls.Checked=s.Group; fields["Prefixes"].Text=s.Prefixes; autoOpen.Checked=s.AutoOpen;
     }
     private Settings ReadSettings()=>new()
     {
@@ -73,8 +75,14 @@ internal sealed class MainForm : Form
         Tls=tls.Checked,Did=fields["Did"].Text.Trim(),Extension=fields["Extension"].Text.Trim(),Internal=internalCalls.Checked,
         Sql=fields["Sql"].Text,Procedure=fields["Procedure"].Text,Parameter=fields["Parameter"].Text,IdColumn=fields["IdColumn"].Text,
         NameColumn=fields["NameColumn"].Text,Exe=fields["Exe"].Text,Args=fields["Args"].Text,
-        AutoConnect=autoConnect.Checked,AutoOpen=autoOpen.Checked
+        AutoConnect=autoConnect.Checked,AutoStart=autoStart.Checked,Group=groupCalls.Checked,Prefixes=fields["Prefixes"].Text,AutoOpen=autoOpen.Checked
     };
+    private static void SetStartup(bool enabled)
+    {
+        using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        if(enabled) key.SetValue("YaacidNext","\""+Application.ExecutablePath+"\"");
+        else key.DeleteValue("YaacidNext",false);
+    }
     private void Start()
     {
         if(running!=null || closing) return;
@@ -94,7 +102,7 @@ internal sealed class MainForm : Form
                 lookup=new SqlLookup(()=>new SqlConnection(builder.ConnectionString),s.Procedure,s.Parameter,s.IdColumn,s.NameColumn);
             }
             ContactLauncher? launcher=s.AutoOpen?new(s.Exe,s.Args.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries)):null;
-            var router=new CallRouter(new(s.Did,s.Extension,s.Internal));
+            var router=new CallRouter(new(s.Did,s.Extension,s.Internal,s.Prefixes.Split(["\r\n","\n"],StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries),s.Group));
             stop=new(); client=c; connect.Text="Odpojit";
             var token=stop.Token;
             running=Task.Run(()=>RunAsync(c,router,lookup,launcher,token));

@@ -23,6 +23,12 @@ Check(await routerEvent("b","5550101")==null,"other DID");
 router.Handle(await Frame("Event: Newchannel\r\nUniqueid: c\r\nCallerIDNum: 5550201"));
 Check((await routerEvent("c","5550100"))?.Caller=="5550201","second call");
 async Task<IncomingCall?> routerEvent(string id,string did)=>router.Handle(await Frame($"Event: Newexten\r\nUniqueid: {id}\r\nContext: from-pstn\r\nExtension: {did}\r\nPriority: 1"));
+// Forwarding is downstream of the DID and cannot change the notification.
+Check(router.Handle(await Frame("Event: Dial\r\nSrcUniqueID: a\r\nDestUniqueID: a-child\r\nDestination: Local/forward-1\r\nCallerID: 5550200"))==null,"forwarded leg deduplicated");
+Check(router.Handle(await Frame("Event: Newexten\r\nUniqueid: a-child\r\nContext: from-pstn\r\nExtension: 5550101\r\nPriority: 1"))==null,"downstream DID cannot override");
+Check(router.Handle(await Frame("Event: Dial\r\nSrcUniqueID: b\r\nDestUniqueID: b-child\r\nDestination: SIP/100-1\r\nCallerID: 5550200"))==null,"colleague's group route ignored by default");
+var optIn=new CallRouter(new("5550100","100",false,["SIP/100-"],true));
+Check(optIn.Handle(await Frame("Event: Dial\r\nSrcUniqueID: x\r\nDestination: SIP/100-1\r\nCallerID: 5550200"))!=null,"explicit group prefix");
 using(var memory=new MemoryStream(Encoding.UTF8.GetBytes("Asterisk Call Manager/1.0\r\nResponse: Success\r\nActionID: test\r\n\r\n")))
 {
     var parser=new AmiReader(memory); await parser.ReadBannerAsync(default);
@@ -44,7 +50,10 @@ async Task Simulate()
         var reader=new AmiReader(net); var login=await reader.ReadAsync(stop.Token);
         await AmiReader.WriteAsync(net,stop.Token,("Response","Success"),("ActionID",login["ActionID"]));
         var ping=await reader.ReadAsync(stop.Token);
-        await AmiReader.WriteAsync(net,stop.Token,("Response","Success"),("Ping","Pong"),("ActionID",ping["ActionID"]));
+        if(attempt==0)
+            await AmiReader.WriteAsync(net,stop.Token,("Response","Success"),("Ping","Pong"),("ActionID",ping["ActionID"]));
+        else
+            await AmiReader.WriteAsync(net,stop.Token,("Response","Pong"),("ActionID",ping["ActionID"]));
         if(attempt==0)
         {
             // Receive next Ping, deliberately never answer. Client must close.

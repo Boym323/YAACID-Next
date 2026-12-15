@@ -14,6 +14,9 @@ internal sealed class Settings
     public string Extension {get;set;}="";
     public bool Internal {get;set;}
     public bool AutoConnect {get;set;}
+    public bool AutoStart {get;set;}
+    public bool Group {get;set;}
+    public string Prefixes {get;set;}="";
     public string Sql {get;set;}="";
     public string Procedure {get;set;}="";
     public string Parameter {get;set;}="@Phone";
